@@ -18,7 +18,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv("SECRET_KEY")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DEBUG", "True") == "True"
+# Off unless explicitly enabled: a deploy that forgets the variable must not
+# serve tracebacks and settings to the public. .env-example turns it on locally.
+DEBUG = os.getenv("DEBUG", "False") == "True"
 
 # Not a wildcard any more: AllowedHostsOriginValidator reads this list to
 # decide which sites may open a WebSocket, and it returns True for every
@@ -186,6 +188,17 @@ JWT_COOKIE_SAMESITE = "Lax"
 # Path "/" so one cookie covers both /api/... and /ws/... on this origin.
 JWT_COOKIE_PATH = "/"
 
+# --- HTTPS hardening (production only) ---------------------------------
+# Render terminates TLS at its proxy and forwards plain HTTP with this header.
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_HSTS_SECONDS = 0 if DEBUG else int(os.getenv("SECURE_HSTS_SECONDS", 60 * 60 * 24 * 30))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
+# Opt-in, not tied to DEBUG: CI runs with DEBUG=False over plain HTTP, and the
+# test client would get a 301 for every request.
+SECURE_SSL_REDIRECT = os.getenv("SECURE_SSL_REDIRECT", "False") == "True"
+
 AUTH_USER_MODEL = "user.User"
 
 SPECTACULAR_SETTINGS = {
@@ -193,6 +206,14 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'By tickets',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    # Several models have a "status" field with different choices; without
+    # explicit names the schema gets hash-suffixed enums like Status6f7Enum.
+    'ENUM_NAME_OVERRIDES': {
+        'FlightStatusEnum': 'airports.models.Flight.Status',
+        'TicketStatusEnum': 'tickets.models.Ticket.Status',
+        'OrderStatusEnum': 'tickets.models.Order.Status',
+        'PaymentStatusEnum': 'tickets.models.Payment.Status',
+    },
 }
 
 LOGGING = {

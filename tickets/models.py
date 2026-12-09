@@ -132,7 +132,7 @@ class Ticket(models.Model):
         if self._state.adding:
             # atomic() nests as a savepoint when the caller already opened a
             # transaction (OrderSerializer.create() does) or starts a fresh one
-            # otherwise (a direct POST to /api/ticket/, the admin, a shell).
+            # otherwise (the admin, a shell, a fixture).
             # Either way the select_for_update() lock inside clean() is always
             # valid, so the capacity check can never be skipped by a caller that
             # forgot to wrap this in @transaction.atomic - and it always covers

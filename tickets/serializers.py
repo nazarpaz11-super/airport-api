@@ -1,10 +1,11 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
-from django.contrib.auth import get_user_model
+from django.utils import timezone
+from rest_framework import serializers
 from rest_framework.validators import UniqueTogetherValidator
 
-from tickets.models import Payment, Ticket, Order
-from airports.models import Seat, Flight
-from rest_framework import serializers
+from airports.models import Flight, Seat
+from tickets.models import Order, Payment, Ticket
 
 
 class SeatBelongsToFlightMixin:
@@ -18,6 +19,17 @@ class SeatBelongsToFlightMixin:
     def validate(self, attrs):
         seat = attrs.get("seat")
         flight = attrs.get("flight")
+        if flight:
+            # Same rules as tickets.services.booking._get_bookable_flight, so
+            # the REST API cannot sell what the chat bot would refuse.
+            if flight.departure <= timezone.now():
+                raise serializers.ValidationError(
+                    {"flight": "This flight has already departed and cannot be booked."}
+                )
+            if flight.status not in (Flight.Status.SCHEDULED, Flight.Status.DELAYED):
+                raise serializers.ValidationError(
+                    {"flight": f"A flight with status {flight.status} cannot be booked."}
+                )
         if seat and flight:
             if flight.airplane_id is None:
                 raise serializers.ValidationError(
@@ -85,20 +97,30 @@ class OrderSerializer(serializers.ModelSerializer):
         fields = ("id", "created_at", "user", "tickets", "status")
         read_only_fields = ("id", "created_at", "user", "status")
 
-    @transaction.atomic()        # do all or nothing
-    def create(self, validated_data):
+    def validate_tickets(self, tickets):
+        # The per-item UniqueTogetherValidator only sees tickets already in the
+        # database, so the same seat twice in one request would slip past it.
+        keys = [(ticket["flight"].pk, ticket["seat"].pk) for ticket in tickets]
+        if len(keys) != len(set(keys)):
+            raise serializers.ValidationError("Each seat may be selected only once.")
+        return tickets
 
+    @transaction.atomic
+    def create(self, validated_data):
         tickets_data = validated_data.pop("tickets")
-        order = Order.objects.create(**validated_data)
+        order = Order(**validated_data)
         order.set_booked_until()
         order.save()
-#
-        for ticket_data in tickets_data:
-            Ticket.objects.create(
-                order=order,
-                user=order.user,
-                **ticket_data
-            )
+
+        try:
+            for ticket_data in tickets_data:
+                Ticket.objects.create(order=order, user=order.user, **ticket_data)
+        except DjangoValidationError as exc:
+            # Ticket.save() runs full_clean() (capacity, fare, seat ownership).
+            # Without this a full flight surfaced as a 500 instead of a 400.
+            raise serializers.ValidationError(
+                exc.message_dict if hasattr(exc, "error_dict") else exc.messages
+            ) from exc
         return order
 
 

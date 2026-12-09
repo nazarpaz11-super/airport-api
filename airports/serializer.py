@@ -43,6 +43,15 @@ class AirportSerializer(serializers.ModelSerializer):
         fields = ("id", "city", "code", "country")
         read_only_fields = ("id",)
 
+    def validate(self, data):
+        city = data.get("city", getattr(self.instance, "city", None))
+        country = data.get("country", getattr(self.instance, "country", None))
+        if city and country and city.country_id != country.id:
+            raise serializers.ValidationError(
+                {"city": f"{city} is not in {country}."}
+            )
+        return data
+
 
 class AirlineSerializer(serializers.ModelSerializer):
     airport = serializers.SlugRelatedField(
@@ -69,9 +78,17 @@ class SeatTypeSerializer(serializers.ModelSerializer):
         read_only_fields = ("id",)
 
     def validate(self, data):
-        num_seats = data.get("num_seats")
-        num_rows = data.get("num_rows")
-        seats_in_row = data.get("seats_in_row")
+        # Fall back to the stored values so a partial update does not
+        # multiply None by None.
+        def current(name):
+            return data.get(name, getattr(self.instance, name, None))
+
+        num_seats = current("num_seats")
+        num_rows = current("num_rows")
+        seats_in_row = current("seats_in_row")
+
+        if None in (num_seats, num_rows, seats_in_row):
+            return data
 
         if num_seats != seats_in_row * num_rows:
             raise serializers.ValidationError(
@@ -88,13 +105,6 @@ class ShortSeatTypeSerializer(SeatTypeSerializer):
 
 
 class AirplaneSerializer(serializers.ModelSerializer):
-#    airline = serializers.StringRelatedField(read_only=True)
-#    airline_name = serializers.PrimaryKeyRelatedField(
-#        queryset=Airline.objects.all(),
-#        source="airline",
-#        write_only=True,
-#
-#    )
     airline = serializers.SlugRelatedField(
         slug_field="name",
         queryset=Airline.objects.all(),
@@ -113,6 +123,16 @@ class AirplaneSerializer(serializers.ModelSerializer):
         for seat_type in seat_types:
             SeatType.objects.create(airplane=airplane, **seat_type)
         return airplane
+
+    def update(self, instance, validated_data):
+        # Seats are generated from the layout once, and tickets point at them.
+        # DRF cannot update a nested list in place (it raised an assertion -
+        # a 500), and regenerating seats would orphan sold tickets.
+        if "seat_type" in validated_data:
+            raise serializers.ValidationError(
+                {"seat_type": "The seat layout cannot be changed after the airplane is created."}
+            )
+        return super().update(instance, validated_data)
 
 
 class AirplaneRetrieveSerializer(AirplaneSerializer):
@@ -139,33 +159,50 @@ class FlightSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Flight
-        fields = ("id", "status", "from_airport", "to_airport", "departure", "arrival", "airplane")
+        fields = (
+            "id",
+            "status",
+            "from_airport",
+            "to_airport",
+            "departure",
+            "arrival",
+            "airplane",
+            # Without it an admin could not set a fare through the API, and a
+            # flight with base_price 0 can never be sold.
+            "base_price",
+        )
         read_only_fields = ("id",)
 
-
     def validate(self, data):
-        departure = data.get("departure")
-        arrival = data.get("arrival")
+        # On PATCH only the changed fields are in data; compare against the
+        # stored values instead of crashing on None.
+        def current(name):
+            return data.get(name, getattr(self.instance, name, None))
 
-        if arrival <= departure:
+        departure = current("departure")
+        arrival = current("arrival")
+        if departure and arrival and arrival <= departure:
             logger.warning(
-                f"Invalid flight dates. "
-                f"Departure={departure}, Arrival={arrival}"
+                "Invalid flight dates. Departure=%s, Arrival=%s", departure, arrival
             )
-            raise serializers.ValidationError("Date entered incorrectly")
+            raise serializers.ValidationError("Arrival must be later than departure.")
+
+        from_airport = current("from_airport")
+        to_airport = current("to_airport")
+        if from_airport and to_airport and from_airport == to_airport:
+            raise serializers.ValidationError(
+                "Departure and arrival airports must be different."
+            )
 
         return data
 
 
 class FlightRetrieveSerializer(FlightSerializer):
     airplane = AirplaneRetrieveSerializer(read_only=True)
-    taken_seats = serializers.SlugRelatedField(
-        many=True,
-        read_only=True,
-        slug_field="seat_number",
-        source="tickets",
-    )
-    tickets_taken = serializers.IntegerField(read_only=True, source="tickets.count")
+    # Only active tickets: a cancelled ticket frees its seat, so counting it
+    # showed seats as taken that were in fact for sale.
+    taken_seats = serializers.SerializerMethodField()
+    tickets_taken = serializers.SerializerMethodField()
 
     class Meta:
         model = Flight
@@ -177,10 +214,29 @@ class FlightRetrieveSerializer(FlightSerializer):
             "departure",
             "arrival",
             "airplane",
+            "base_price",
             "taken_seats",
             "tickets_taken",
         )
         read_only_fields = ("id",)
+
+    def _active_tickets(self, flight):
+        from tickets.models import Ticket
+
+        return flight.tickets.filter(
+            status__in=(Ticket.Status.BOOKED, Ticket.Status.USED)
+        )
+
+    def get_taken_seats(self, flight) -> list[int]:
+        return list(
+            self._active_tickets(flight)
+            .exclude(seat__isnull=True)
+            .order_by("seat__seat_number")
+            .values_list("seat__seat_number", flat=True)
+        )
+
+    def get_tickets_taken(self, flight) -> int:
+        return self._active_tickets(flight).count()
 
 
 class SeatSerializer(serializers.ModelSerializer):

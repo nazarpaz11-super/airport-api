@@ -145,8 +145,10 @@ docker compose exec web python manage.py createsuperuser
 | Variable | Purpose | Development default |
 | --- | --- | --- |
 | `SECRET_KEY` | Django cryptographic secret | Required |
-| `DEBUG` | Django debug mode | `True` |
+| `DEBUG` | Django debug mode | `False` (set `True` in `.env` for development) |
 | `ALLOWED_HOSTS` | Comma-separated HTTP and WebSocket hosts | Local hosts |
+| `SECURE_SSL_REDIRECT` | Redirect HTTP to HTTPS (set `True` in production) | `False` |
+| `SECURE_HSTS_SECONDS` | HSTS max-age when `DEBUG=False` | 30 days |
 | `DB_NAME` | PostgreSQL database | From `.env` |
 | `DB_USER` | PostgreSQL user | From `.env` |
 | `DB_PASSWORD` | PostgreSQL password | From `.env` |
@@ -219,10 +221,10 @@ groups are:
 | `/airline/` | Airlines |
 | `/airplane/` | Aircraft and seat configuration |
 | `/flight/` | Flights, schedules, fares, and assigned aircraft |
-| `/seat-type/` | Seat-class layouts |
+| `/seat-type/` | Seat-class layouts (read-only; set when the airplane is created) |
 | `/seat/` | Individual seats |
-| `/tickets/order/` | Current user's orders |
-| `/tickets/ticket/` | Current user's tickets |
+| `/tickets/order/` | Current user's orders; `POST /tickets/order/{id}/cancel/` releases a pending one |
+| `/tickets/ticket/` | Current user's tickets (read-only; book through an order) |
 | `/tickets/checkout/` | Create Checkout for an existing pending order |
 | `/api/chat/dialogs/` | Current user's chat dialogs |
 | `/api/chat/messages/` | Read-only chat history |
@@ -310,6 +312,9 @@ Important safeguards:
 - Likely card numbers are rejected before reaching chat history, Redis, or an
   AI provider.
 - Stripe webhook signatures are verified before payment state is changed.
+- A pending order holds its seats for 10 minutes. Schedule
+  `python manage.py expire_orders` (for example every minute) to release
+  holds that were abandoned before checkout was opened.
 
 Configure the production Stripe webhook to send events to:
 

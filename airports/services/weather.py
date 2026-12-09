@@ -17,7 +17,8 @@ def get_weather(city: str = CITY, api_key: str | None = None) -> dict:
     # the chat bot's tool call, so it is user-steered text. Interpolated raw, a
     # name containing "&" would smuggle in extra query parameters.
     response = requests.get(
-        "http://api.weatherapi.com/v1/current.json",
+        # https: the API key travels in the query string.
+        "https://api.weatherapi.com/v1/current.json",
         params={"key": key, "q": city, "aqi": AIR_QUALITY},
         timeout=10,
     )
