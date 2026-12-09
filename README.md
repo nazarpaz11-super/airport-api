@@ -86,7 +86,7 @@ server against PostgreSQL.
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/HalasOleh/airport-api.git
+git clone https://github.com/...
 cd airport-api
 ```
 
@@ -428,7 +428,7 @@ failure path that must release or preserve seats correctly.
 
 ## Support
 
-Use [GitHub Issues](https://github.com/HalasOleh/airport-api/issues) for bug
+Use [GitHub Issues](https://github.com/...) for bug
 reports and feature requests. A useful report includes:
 
 - a short description of the expected and actual behaviour;
@@ -453,10 +453,6 @@ versions or commits, and the expected impact, but never include real card data.
 Rotate a credential immediately if it is committed, logged, pasted into chat,
 or otherwise exposed. Removing it from the latest commit is not sufficient
 because it may remain in Git history.
-
-## Maintainer
-
-Maintained by [HalasOleh](https://github.com/HalasOleh).
 
 ## License
 
