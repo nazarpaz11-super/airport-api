@@ -1,4 +1,5 @@
 from django.conf import settings
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
@@ -74,6 +75,7 @@ class LogoutView(APIView):
     authentication_classes = (CookieJWTAuthentication,)
     permission_classes = (AllowAny,)
 
+    @extend_schema(request=None, responses={204: None})
     def post(self, request):
         return clear_jwt_cookies(Response(status=status.HTTP_204_NO_CONTENT))
 

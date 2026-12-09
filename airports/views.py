@@ -1,6 +1,5 @@
 from rest_framework import viewsets
-from rest_framework_simplejwt.authentication import JWTAuthentication
-
+from rest_framework.exceptions import ValidationError
 
 from airports.models import (
     Country,
@@ -67,17 +66,16 @@ class AirplaneViewSet(
     permission_classes = (IsAdminAllORIsAuthenticatedReadOnly,)
     search_fields = ['model', 'reg_number', 'airline__name', 'seat_type__num_seats']
 
-    # permission_classes = (IsAdminUser,)# if staff true we can do (list, retrieve, create, update, delete)
-    #
-    # def get_permissions(self):# DRF trigger this def before every requeste to filter premission for every user/staff
-    #     if self.action in ("list", "retrieve"):# self.action - action() - (list, retrieve..)
-    #         return (IsAuthenticated(),)
-    #     return super().get_permissions()# return what writen in permission_classes upper
-
     @staticmethod
     def _params_to_ints(query_string):
         """Converts a string of format '1,2,3' to a list of integers [1, 2, 3]"""
-        return [int(str_id) for str_id in query_string.split(",")]
+        try:
+            return [int(str_id) for str_id in query_string.split(",")]
+        except ValueError:
+            # ?seat_type=abc used to raise ValueError and answer with a 500.
+            raise ValidationError(
+                {"seat_type": "Expected a comma-separated list of integers."}
+            ) from None
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -97,7 +95,12 @@ class AirplaneViewSet(
         if seat_type:
             seat_type = self._params_to_ints(seat_type)
             queryset = queryset.filter(seat_type__id__in=seat_type)
+        if seat_class or seat_type:
+            # The join on seat_type returns one row per matching seat type, so
+            # an airplane with two matching classes was listed twice.
+            queryset = queryset.distinct()
 
+        queryset = queryset.select_related("airline")
         if self.action in ("list", "retrieve"):
             return queryset.prefetch_related("seat_type")
 
@@ -108,7 +111,9 @@ class FlightViewSet(
     viewsets.ModelViewSet,
 ):
     
-    queryset = Flight.objects.all()
+    queryset = Flight.objects.select_related(
+        "from_airport", "to_airport", "airplane__airline"
+    )
     serializer_class = FlightSerializer
     pagination_class = FlightPagination
     filterset_fields = ["status", "from_airport", "to_airport", "airplane"]
@@ -120,9 +125,14 @@ class FlightViewSet(
         return FlightSerializer
 
 
-class SeatTypeViewSet(
-    viewsets.ModelViewSet,
-):
+class SeatTypeViewSet(viewsets.ReadOnlyModelViewSet):
+    """Read-only: seat types are created with their airplane.
+
+    The serializer has no airplane field, so a POST here could only fail
+    with an IntegrityError (a 500), and editing a layout would not
+    regenerate the seats that were already built from it.
+    """
+
     queryset = SeatType.objects.all()
     serializer_class = SeatTypeSerializer
     filterset_fields = ["seat_class", "airplane"]

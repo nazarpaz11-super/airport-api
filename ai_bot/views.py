@@ -12,6 +12,8 @@ class ChatDialogViewSet(viewsets.ModelViewSet):
     permission_classes = (IsAuthenticated,)
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation, no user
+            return ChatDialog.objects.none()
         return ChatDialog.objects.filter(user=self.request.user).prefetch_related("messages")
 
     def perform_create(self, serializer):
@@ -30,4 +32,6 @@ class ChatMessageViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields = ("dialog", "role")
 
     def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):  # schema generation, no user
+            return ChatMessage.objects.none()
         return ChatMessage.objects.filter(dialog__user=self.request.user)

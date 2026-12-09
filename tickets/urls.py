@@ -12,8 +12,8 @@ app_name = 'tickets'
 
 router = routers.DefaultRouter()
 
-router.register('ticket', TicketViewSet)
-router.register('order', OrderViewSet)
+router.register('ticket', TicketViewSet, basename="ticket")
+router.register('order', OrderViewSet, basename="order")
 
 urlpatterns = [
     path('', include(router.urls)),
